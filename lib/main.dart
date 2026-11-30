@@ -2680,7 +2680,7 @@ class _TurbineCalculatorScreenState extends State<TurbineCalculatorScreen> {
   String _savedReductionPct = '25';
 
   int _runningUnits = 2;
-  bool _useInterpolated = false;
+  bool _useInterpolated = true;
 
   static const double _tailwaterOffset = 78.64;
 
@@ -2703,7 +2703,7 @@ class _TurbineCalculatorScreenState extends State<TurbineCalculatorScreen> {
       _savedCurrentGen = prefs.getString('calc_current_gen') ?? '2300';
       _savedReductionPct = prefs.getString('calc_reduction_pct') ?? '25';
       _runningUnits = prefs.getInt('calc_running_units') ?? 2;
-      _useInterpolated = prefs.getBool('calc_use_interp') ?? false;
+      _useInterpolated = prefs.getBool('calc_use_interp') ?? true;
     });
   }
 
@@ -4015,7 +4015,7 @@ class _WaterDischargeScreenState extends State<WaterDischargeScreen> {
 }
 
 // ============================================================================
-// SCREEN 4: 9.30 READING (T1, T2, NDEP VA, CEB MWH)
+// SCREEN 4: 9.30 READING (T1, T2, NDEP VA, CEB MWH) - FIREBASE CLOUD SYNCED
 // ============================================================================
 class Reading930Screen extends StatefulWidget {
   const Reading930Screen({super.key});
@@ -4035,10 +4035,14 @@ class _Reading930ScreenState extends State<Reading930Screen> {
   String _savedNdepVa = '0.036';
   String _savedCebMwh = '106741.03';
 
+  bool _isSyncing = false;
+  bool _isCloudConnected = false;
+  String _cloudStatus = 'Connecting to Cloud...';
+
   @override
   void initState() {
     super.initState();
-    _loadSaved930Inputs();
+    _init930Data();
     for (final c in [_t1Ctrl, _t2Ctrl, _ndepVaCtrl, _cebMwhCtrl]) {
       c.addListener(_onFieldChanged);
     }
@@ -4046,6 +4050,16 @@ class _Reading930ScreenState extends State<Reading930Screen> {
 
   void _onFieldChanged() {
     if (mounted) setState(() {});
+  }
+
+  String _getTodayDateString() {
+    final now = DateTime.now();
+    return '${now.year}/${now.month.toString().padLeft(2, '0')}/${now.day.toString().padLeft(2, '0')}';
+  }
+
+  Future<void> _init930Data() async {
+    await _loadSaved930Inputs();
+    await _sync930FromCloud(showToast: false);
   }
 
   Future<void> _loadSaved930Inputs() async {
@@ -4059,29 +4073,304 @@ class _Reading930ScreenState extends State<Reading930Screen> {
     });
   }
 
-  Future<void> _save930Inputs() async {
-    final prefs = await SharedPreferences.getInstance();
-    final t1 = _t1Ctrl.text.trim();
-    final t2 = _t2Ctrl.text.trim();
-    final nd = _ndepVaCtrl.text.trim();
-    final ceb = _cebMwhCtrl.text.trim();
+  Future<void> _sync930FromCloud({bool showToast = true}) async {
+    if (_isSyncing) return;
+    setState(() {
+      _isSyncing = true;
+      _cloudStatus = 'Syncing 9.30 readings...';
+    });
 
-    if (t1.isNotEmpty) {
-      _savedT1 = t1;
-      await prefs.setString('r930_t1', t1);
+    try {
+      final uri = Uri.parse('$kFirebaseDbUrl/maduruoya/reading_930/latest.json');
+      final response = await http.get(uri).timeout(const Duration(seconds: 8));
+
+      if (response.statusCode == 200) {
+        final dynamic decoded = jsonDecode(response.body);
+        if (decoded != null && decoded is Map<String, dynamic>) {
+          final prefs = await SharedPreferences.getInstance();
+          final String cT1 = (decoded['t1'] ?? _savedT1).toString();
+          final String cT2 = (decoded['t2'] ?? _savedT2).toString();
+          final String cNdep = (decoded['ndep_va'] ?? _savedNdepVa).toString();
+          final String cCeb = (decoded['ceb_mwh'] ?? _savedCebMwh).toString();
+          final String cDate = (decoded['updated_date'] ?? '').toString();
+
+          await prefs.setString('r930_t1', cT1);
+          await prefs.setString('r930_t2', cT2);
+          await prefs.setString('r930_ndep_va', cNdep);
+          await prefs.setString('r930_ceb_mwh', cCeb);
+
+          if (mounted) {
+            setState(() {
+              _savedT1 = cT1;
+              _savedT2 = cT2;
+              _savedNdepVa = cNdep;
+              _savedCebMwh = cCeb;
+              _isCloudConnected = true;
+              _cloudStatus = cDate.isNotEmpty
+                  ? 'Cloud Synced (Last: $cDate)'
+                  : 'Cloud Connected';
+            });
+            if (showToast) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('Latest 9.30 readings synced from Cloud!'),
+                  backgroundColor: Color(0xFF10B981),
+                  duration: Duration(seconds: 2),
+                ),
+              );
+            }
+          }
+        } else {
+          if (mounted) {
+            setState(() {
+              _isCloudConnected = true;
+              _cloudStatus = 'Cloud Ready (No previous 9.30 cloud save yet)';
+            });
+          }
+        }
+      } else {
+        if (mounted) {
+          setState(() {
+            _isCloudConnected = false;
+            _cloudStatus = 'Offline Mode (Cloud error ${response.statusCode})';
+          });
+        }
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _isCloudConnected = false;
+          _cloudStatus = 'Offline Mode (Using local saved values)';
+        });
+        if (showToast) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('No internet connection. Using local saved values.'),
+              backgroundColor: Color(0xFFF59E0B),
+              duration: Duration(seconds: 2),
+            ),
+          );
+        }
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isSyncing = false);
+      }
     }
-    if (t2.isNotEmpty) {
-      _savedT2 = t2;
-      await prefs.setString('r930_t2', t2);
+  }
+
+  Future<bool> _push930ToCloud({
+    required String dateStr,
+    required String t1,
+    required String t2,
+    required String ndepVa,
+    required String cebMwh,
+    required String fullMessage,
+  }) async {
+    try {
+      final Map<String, dynamic> latestPayload = {
+        'updated_date': dateStr,
+        'updated_timestamp': DateTime.now().toIso8601String(),
+        't1': t1,
+        't2': t2,
+        'ndep_va': ndepVa,
+        'ceb_mwh': cebMwh,
+        'whatsapp_message': fullMessage,
+      };
+
+      final latestUri =
+          Uri.parse('$kFirebaseDbUrl/maduruoya/reading_930/latest.json');
+      final resLatest = await http
+          .put(
+            latestUri,
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode(latestPayload),
+          )
+          .timeout(const Duration(seconds: 8));
+
+      final String safeDateKey = dateStr.replaceAll('/', '-');
+      final historyUri = Uri.parse(
+          '$kFirebaseDbUrl/maduruoya/reading_930/history/$safeDateKey.json');
+      await http
+          .put(
+            historyUri,
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode(latestPayload),
+          )
+          .timeout(const Duration(seconds: 8));
+
+      if (resLatest.statusCode == 200) {
+        if (mounted) {
+          setState(() {
+            _isCloudConnected = true;
+            _cloudStatus = 'Cloud Synced (Last: $dateStr)';
+          });
+        }
+        return true;
+      }
+      return false;
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _isCloudConnected = false;
+          _cloudStatus = 'Saved Locally (Will sync when online)';
+        });
+      }
+      return false;
     }
-    if (nd.isNotEmpty) {
-      _savedNdepVa = nd;
-      await prefs.setString('r930_ndep_va', nd);
+  }
+
+  Future<void> _show930CloudHistoryDialog() async {
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const Center(child: CircularProgressIndicator()),
+    );
+
+    try {
+      final uri =
+          Uri.parse('$kFirebaseDbUrl/maduruoya/reading_930/history.json');
+      final response = await http.get(uri).timeout(const Duration(seconds: 8));
+
+      if (mounted) Navigator.pop(context);
+
+      if (response.statusCode == 200) {
+        final dynamic decoded = jsonDecode(response.body);
+        if (decoded == null || decoded is! Map<String, dynamic>) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('No 9.30 history records in Cloud yet.'),
+              ),
+            );
+          }
+          return;
+        }
+
+        final List<String> sortedKeys = decoded.keys.toList()
+          ..sort((a, b) => b.compareTo(a));
+
+        if (!mounted) return;
+        showDialog(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            backgroundColor: const Color(0xFF1E293B),
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+            title: const Row(
+              children: [
+                Icon(Icons.history, color: Color(0xFFA855F7)),
+                SizedBox(width: 8),
+                Text('9.30 Cloud History', style: TextStyle(fontSize: 17)),
+              ],
+            ),
+            content: SizedBox(
+              width: double.maxFinite,
+              height: 400,
+              child: ListView.separated(
+                itemCount: sortedKeys.length,
+                separatorBuilder: (_, __) =>
+                    const Divider(color: Color(0xFF334155)),
+                itemBuilder: (context, index) {
+                  final key = sortedKeys[index];
+                  final item = decoded[key] as Map<String, dynamic>;
+                  final dateLabel = (item['updated_date'] ?? key).toString();
+                  final t1 = (item['t1'] ?? '--').toString();
+                  final t2 = (item['t2'] ?? '--').toString();
+                  final ndep = (item['ndep_va'] ?? '--').toString();
+                  final ceb = (item['ceb_mwh'] ?? '--').toString();
+                  final msg = (item['whatsapp_message'] ?? '').toString();
+
+                  return ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(
+                      '$dateLabel  •  CEB: ${ceb}mwh',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 14,
+                        color: Color(0xFFD8B4FE),
+                      ),
+                    ),
+                    subtitle: Text(
+                      'T1: $t1  |  T2: $t2  |  NDEP VA: $ndep',
+                      style: const TextStyle(
+                          fontSize: 12, color: Color(0xFFCBD5E1)),
+                    ),
+                    trailing: msg.isNotEmpty
+                        ? IconButton(
+                            tooltip: 'Copy this 9.30 report',
+                            icon: const Icon(Icons.copy,
+                                size: 18, color: Color(0xFF38BDF8)),
+                            onPressed: () async {
+                              await Clipboard.setData(ClipboardData(text: msg));
+                              if (ctx.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                        'Copied 9.30 report for $dateLabel!'),
+                                    backgroundColor: const Color(0xFF38BDF8),
+                                  ),
+                                );
+                              }
+                            },
+                          )
+                        : null,
+                  );
+                },
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Close'),
+              ),
+            ],
+          ),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        Navigator.pop(context);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Could not load history. Check internet connection.'),
+            backgroundColor: Color(0xFFF87171),
+          ),
+        );
+      }
     }
-    if (ceb.isNotEmpty) {
-      _savedCebMwh = ceb;
-      await prefs.setString('r930_ceb_mwh', ceb);
-    }
+  }
+
+  Future<bool> _save930InputsAndCloud(String previewMsg) async {
+    final prefs = await SharedPreferences.getInstance();
+    final t1 = _t1Ctrl.text.trim().isNotEmpty ? _t1Ctrl.text.trim() : _savedT1;
+    final t2 = _t2Ctrl.text.trim().isNotEmpty ? _t2Ctrl.text.trim() : _savedT2;
+    final nd = _ndepVaCtrl.text.trim().isNotEmpty
+        ? _ndepVaCtrl.text.trim()
+        : _savedNdepVa;
+    final ceb = _cebMwhCtrl.text.trim().isNotEmpty
+        ? _cebMwhCtrl.text.trim()
+        : _savedCebMwh;
+
+    _savedT1 = t1;
+    _savedT2 = t2;
+    _savedNdepVa = nd;
+    _savedCebMwh = ceb;
+
+    await prefs.setString('r930_t1', t1);
+    await prefs.setString('r930_t2', t2);
+    await prefs.setString('r930_ndep_va', nd);
+    await prefs.setString('r930_ceb_mwh', ceb);
+
+    final String todayDate = _getTodayDateString();
+    return await _push930ToCloud(
+      dateStr: todayDate,
+      t1: t1,
+      t2: t2,
+      ndepVa: nd,
+      cebMwh: ceb,
+      fullMessage: previewMsg,
+    );
   }
 
   String _build930Message() {
@@ -4127,17 +4416,94 @@ class _Reading930ScreenState extends State<Reading930Screen> {
               style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
             ),
             Text(
-              '9:30 AM Panel & CEB Meter Message',
+              'Cloud Sync Enabled • 9:30 AM Meter Report',
               style: TextStyle(fontSize: 11, color: Color(0xFFA855F7)),
             ),
           ],
         ),
+        actions: [
+          IconButton(
+            tooltip: 'Sync 9.30 from Cloud',
+            icon: _isSyncing
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Color(0xFF38BDF8),
+                    ),
+                  )
+                : const Icon(Icons.cloud_sync, color: Color(0xFF38BDF8)),
+            onPressed:
+                _isSyncing ? null : () => _sync930FromCloud(showToast: true),
+          ),
+          IconButton(
+            tooltip: '9.30 Cloud History',
+            icon: const Icon(Icons.history, color: Color(0xFFF59E0B)),
+            onPressed: _show930CloudHistoryDialog,
+          ),
+        ],
       ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            // CLOUD STATUS BANNER
+            Container(
+              margin: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                color: _isCloudConnected
+                    ? const Color(0xFF064E3B).withOpacity(0.45)
+                    : const Color(0xFF78350F).withOpacity(0.35),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: _isCloudConnected
+                      ? const Color(0xFF10B981)
+                      : const Color(0xFFF59E0B),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    _isCloudConnected ? Icons.cloud_done : Icons.cloud_off,
+                    size: 18,
+                    color: _isCloudConnected
+                        ? const Color(0xFF10B981)
+                        : const Color(0xFFF59E0B),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      _cloudStatus,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: _isCloudConnected
+                            ? const Color(0xFFA7F3D0)
+                            : const Color(0xFFFDE68A),
+                      ),
+                    ),
+                  ),
+                  InkWell(
+                    onTap: _isSyncing
+                        ? null
+                        : () => _sync930FromCloud(showToast: true),
+                    child: const Text(
+                      'Refresh',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF38BDF8),
+                        decoration: TextDecoration.underline,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
             Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
@@ -4349,10 +4715,10 @@ class _Reading930ScreenState extends State<Reading930Screen> {
             ),
             const SizedBox(height: 16),
 
-            // Save & Copy Button
+            // Save to Cloud & Copy Button
             ElevatedButton.icon(
               onPressed: () async {
-                await _save930Inputs();
+                final bool cloudOk = await _save930InputsAndCloud(previewMsg);
                 setState(() {
                   _t1Ctrl.clear();
                   _t2Ctrl.clear();
@@ -4362,17 +4728,23 @@ class _Reading930ScreenState extends State<Reading930Screen> {
                 await Clipboard.setData(ClipboardData(text: previewMsg));
                 if (context.mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('9.30 Reading saved & copied to clipboard!'),
-                      backgroundColor: Color(0xFF10B981),
-                      duration: Duration(seconds: 2),
+                    SnackBar(
+                      content: Text(
+                        cloudOk
+                            ? '9.30 Reading saved to Cloud & Copied!'
+                            : '9.30 Reading saved locally & Copied (Offline mode)',
+                      ),
+                      backgroundColor: cloudOk
+                          ? const Color(0xFF10B981)
+                          : const Color(0xFFF59E0B),
+                      duration: const Duration(seconds: 3),
                     ),
                   );
                 }
               },
-              icon: const Icon(Icons.copy, size: 18),
+              icon: const Icon(Icons.cloud_upload, size: 18),
               label: const Text(
-                'SAVE & COPY 9.30 MESSAGE',
+                'SAVE TO CLOUD & COPY 9.30 MESSAGE',
                 style: TextStyle(fontWeight: FontWeight.bold),
               ),
               style: ElevatedButton.styleFrom(
