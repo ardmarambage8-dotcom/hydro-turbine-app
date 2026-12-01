@@ -2748,27 +2748,86 @@ class _TurbineCalculatorScreenState extends State<TurbineCalculatorScreen> {
     super.dispose();
   }
 
-  double _calculateInterpolatedEf(double h, double q) {
-    final double clampedH = h.clamp(6.0, 20.0);
+  ChartPoint? _safeGridPoint(int q, int hIdx) {
+    final row = TurbineChartData.grid[q];
+    if (row == null || hIdx < 0 || hIdx >= row.length) return null;
+    return row[hIdx];
+  }
+
+  /// Finds the exact/nearest valid chart point safely without ever throwing RangeError,
+  /// even at high water levels (e.g., 96m -> Net Head 17.36m).
+  Map<String, dynamic>? _findNearestValidChartEntry(double netHead, double flow) {
+    final int maxHIdx = TurbineChartData.heads.length - 1;
+    if (maxHIdx < 0) return null;
+
+    final int targetHIdx =
+        TurbineChartData.nearestHeadIndex(netHead).clamp(0, maxHIdx);
+    final int targetQ = TurbineChartData.nearestFlow(flow).clamp(6, 21);
+
+    final ChartPoint? direct = _safeGridPoint(targetQ, targetHIdx);
+    if (direct != null) {
+      return {
+        'point': direct,
+        'hIdx': targetHIdx,
+        'q': targetQ,
+        'isClampedToBoundary': false,
+      };
+    }
+
+    // Search all valid chart points for the closest (H, Q) operating point
+    ChartPoint? bestPoint;
+    int bestHIdx = targetHIdx;
+    int bestQ = targetQ;
+    double bestDist = double.infinity;
+
+    for (final entry in TurbineChartData.grid.entries) {
+      final int qVal = entry.key;
+      final List<ChartPoint?> row = entry.value;
+      for (int idx = 0; idx < row.length && idx <= maxHIdx; idx++) {
+        final ChartPoint? pt = row[idx];
+        if (pt == null) continue;
+        final double hVal = TurbineChartData.heads[idx];
+        final double dh = hVal - netHead;
+        final double dq = qVal - flow;
+        final double dist = (dh * dh) + (dq * dq);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestPoint = pt;
+          bestHIdx = idx;
+          bestQ = qVal;
+        }
+      }
+    }
+
+    if (bestPoint == null) return null;
+    return {
+      'point': bestPoint,
+      'hIdx': bestHIdx,
+      'q': bestQ,
+      'isClampedToBoundary': true,
+    };
+  }
+
+  double _calculateInterpolatedEf(
+      double h, double q, ChartPoint fallbackPoint) {
+    final int maxHIdx = TurbineChartData.heads.length - 1;
+    final double maxH =
+        maxHIdx >= 0 ? TurbineChartData.heads[maxHIdx] : 20.0;
+    final double clampedH = h.clamp(6.0, maxH);
     final double clampedQ = q.clamp(6.0, 21.0);
 
-    final int hLowIdx = (clampedH.floor() - 6).clamp(0, 14);
-    final int hHighIdx = (clampedH.ceil() - 6).clamp(0, 14);
+    final int hLowIdx = (clampedH.floor() - 6).clamp(0, maxHIdx);
+    final int hHighIdx = (clampedH.ceil() - 6).clamp(0, maxHIdx);
     final int qLow = clampedQ.floor().clamp(6, 21);
     final int qHigh = clampedQ.ceil().clamp(6, 21);
 
-    final ChartPoint? p11 = TurbineChartData.grid[qLow]?[hLowIdx];
-    final ChartPoint? p12 = TurbineChartData.grid[qLow]?[hHighIdx];
-    final ChartPoint? p21 = TurbineChartData.grid[qHigh]?[hLowIdx];
-    final ChartPoint? p22 = TurbineChartData.grid[qHigh]?[hHighIdx];
-
-    final int nearHIdx = TurbineChartData.nearestHeadIndex(clampedH);
-    final int nearQ = TurbineChartData.nearestFlow(clampedQ);
-    final ChartPoint? fallback = TurbineChartData.grid[nearQ]?[nearHIdx];
-    final double baseEf = fallback?.ef ?? 85.0;
+    final ChartPoint? p11 = _safeGridPoint(qLow, hLowIdx);
+    final ChartPoint? p12 = _safeGridPoint(qLow, hHighIdx);
+    final ChartPoint? p21 = _safeGridPoint(qHigh, hLowIdx);
+    final ChartPoint? p22 = _safeGridPoint(qHigh, hHighIdx);
 
     if (p11 == null || p12 == null || p21 == null || p22 == null) {
-      return baseEf;
+      return fallbackPoint.ef;
     }
 
     final double hFrac =
@@ -2857,29 +2916,33 @@ class _TurbineCalculatorScreenState extends State<TurbineCalculatorScreen> {
     } else if (flowPerTurbine <= 0) {
       statusWarning = 'Total Outflow must be greater than 0 Cum/s.';
     } else {
-      final int headIdx = TurbineChartData.nearestHeadIndex(netHead);
-      final int nearFlow = TurbineChartData.nearestFlow(flowPerTurbine);
-      nearestPoint = TurbineChartData.grid[nearFlow]?[headIdx];
+      final validEntry = _findNearestValidChartEntry(netHead, flowPerTurbine);
 
-      if (nearestPoint == null) {
+      if (validEntry == null) {
         statusWarning =
             'Operating point (H=${netHead.toStringAsFixed(2)}m, Q=${flowPerTurbine.toStringAsFixed(2)} Cum/s) is outside the valid chart region.';
       } else {
+        nearestPoint = validEntry['point'] as ChartPoint;
+        final int headIdx = validEntry['hIdx'] as int;
+        final int nearFlow = validEntry['q'] as int;
+        final bool isBoundary = validEntry['isClampedToBoundary'] as bool;
+
         chartH = TurbineChartData.heads[headIdx];
         chartQ = nearFlow;
         finalEf = _useInterpolated
-            ? _calculateInterpolatedEf(netHead, flowPerTurbine)
+            ? _calculateInterpolatedEf(netHead, flowPerTurbine, nearestPoint)
             : nearestPoint.ef;
         powerPerTurbineKw =
             netHead * flowPerTurbine * (finalEf / 100.0) * 9.81;
         totalPlantPowerKw = powerPerTurbineKw * _runningUnits;
 
-        if (netHead < 6.0 ||
+        if (isBoundary ||
+            netHead < 6.0 ||
             netHead > 20.0 ||
             flowPerTurbine < 6.0 ||
             flowPerTurbine > 21.0) {
           statusWarning =
-              'Note: H or Flow is outside standard chart bounds (H: 6–20m, Q: 6–21 Cum/s). Using nearest chart boundary.';
+              'Note: H=${netHead.toStringAsFixed(2)}m / Q=${flowPerTurbine.toStringAsFixed(2)} is near chart limit. Using nearest valid chart point (H=${chartH.toStringAsFixed(1)}m, Q=$chartQ).';
         }
       }
     }
