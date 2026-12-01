@@ -162,7 +162,7 @@ class _PinLockScreenState extends State<PinLockScreen> {
                 ClipRRect(
                   borderRadius: BorderRadius.circular(24),
                   child: Image.asset(
-                    '1795510508002.jpg',
+                    'ep_sluice_logo.jpg',
                     width: 120,
                     height: 120,
                     fit: BoxFit.cover,
@@ -404,7 +404,7 @@ void showCommonAboutDialog(BuildContext context) {
             ClipRRect(
               borderRadius: BorderRadius.circular(18),
               child: Image.asset(
-                '1795510508002.jpg',
+                'ep_sluice_logo.jpg',
                 width: 88,
                 height: 88,
                 fit: BoxFit.cover,
@@ -457,7 +457,7 @@ void showCommonAboutDialog(BuildContext context) {
             const SizedBox(height: 8),
             const Text(
               '1. Daily Generation (9:00 AM Report)\n'
-              '2. Turbine Running Calculator & CEB Reduction\n'
+              '2. Turbine Running Calculator (1 & 2 Units)\n'
               '3. Water Discharge Up / Down Alert\n'
               '4. 9:30 AM Meter Reading Report\n5. Internal Shift Log & Fault Alerts\n'
               '• Live Firebase Cloud Sync (@Maduruoya#)',
@@ -730,7 +730,7 @@ class _MainDashboardScreenState extends State<MainDashboardScreen> {
             ClipRRect(
               borderRadius: BorderRadius.circular(8),
               child: Image.asset(
-                '1795510508002.jpg',
+                'ep_sluice_logo.jpg',
                 width: 32,
                 height: 32,
                 fit: BoxFit.cover,
@@ -853,7 +853,7 @@ class _MainDashboardScreenState extends State<MainDashboardScreen> {
               _buildMenuCard(
                 number: '2',
                 title: 'Turbine Running Calculator',
-                subtitle: 'Water Level, Outflow (BA, WGA, EF) & CEB Reduction %',
+                subtitle: 'Water Level, Outflow (1 or 2 Turbines) & BA, WGA, EF',
                 icon: Icons.calculate_rounded,
                 accentColor: const Color(0xFF38BDF8),
                 gradientColors: const [Color(0xFF0C4A6E), Color(0xFF0F172A)],
@@ -2671,13 +2671,9 @@ class TurbineCalculatorScreen extends StatefulWidget {
 class _TurbineCalculatorScreenState extends State<TurbineCalculatorScreen> {
   final TextEditingController _waterLevelController = TextEditingController();
   final TextEditingController _outflowController = TextEditingController();
-  final TextEditingController _currentGenController = TextEditingController();
-  final TextEditingController _reductionPctController = TextEditingController();
 
   String _savedWaterLevel = '89.25';
   String _savedOutflow = '29.0';
-  String _savedCurrentGen = '2300';
-  String _savedReductionPct = '25';
 
   int _runningUnits = 2;
   bool _useInterpolated = true;
@@ -2690,8 +2686,6 @@ class _TurbineCalculatorScreenState extends State<TurbineCalculatorScreen> {
     _loadSavedCalcInputs();
     _waterLevelController.addListener(_onCalcInputChanged);
     _outflowController.addListener(_onCalcInputChanged);
-    _currentGenController.addListener(_onCalcInputChanged);
-    _reductionPctController.addListener(_onCalcInputChanged);
   }
 
   Future<void> _loadSavedCalcInputs() async {
@@ -2700,8 +2694,6 @@ class _TurbineCalculatorScreenState extends State<TurbineCalculatorScreen> {
     setState(() {
       _savedWaterLevel = prefs.getString('calc_water_level') ?? '89.25';
       _savedOutflow = prefs.getString('calc_outflow') ?? '29.0';
-      _savedCurrentGen = prefs.getString('calc_current_gen') ?? '2300';
-      _savedReductionPct = prefs.getString('calc_reduction_pct') ?? '25';
       _runningUnits = prefs.getInt('calc_running_units') ?? 2;
       _useInterpolated = prefs.getBool('calc_use_interp') ?? true;
     });
@@ -2711,8 +2703,6 @@ class _TurbineCalculatorScreenState extends State<TurbineCalculatorScreen> {
     final prefs = await SharedPreferences.getInstance();
     final wl = _waterLevelController.text.trim();
     final ofl = _outflowController.text.trim();
-    final cg = _currentGenController.text.trim();
-    final rp = _reductionPctController.text.trim();
 
     if (wl.isNotEmpty) {
       _savedWaterLevel = wl;
@@ -2721,14 +2711,6 @@ class _TurbineCalculatorScreenState extends State<TurbineCalculatorScreen> {
     if (ofl.isNotEmpty) {
       _savedOutflow = ofl;
       await prefs.setString('calc_outflow', ofl);
-    }
-    if (cg.isNotEmpty) {
-      _savedCurrentGen = cg;
-      await prefs.setString('calc_current_gen', cg);
-    }
-    if (rp.isNotEmpty) {
-      _savedReductionPct = rp;
-      await prefs.setString('calc_reduction_pct', rp);
     }
     await prefs.setInt('calc_running_units', _runningUnits);
     await prefs.setBool('calc_use_interp', _useInterpolated);
@@ -2743,8 +2725,6 @@ class _TurbineCalculatorScreenState extends State<TurbineCalculatorScreen> {
   void dispose() {
     _waterLevelController.dispose();
     _outflowController.dispose();
-    _currentGenController.dispose();
-    _reductionPctController.dispose();
     super.dispose();
   }
 
@@ -2947,19 +2927,6 @@ class _TurbineCalculatorScreenState extends State<TurbineCalculatorScreen> {
       }
     }
 
-    final String activeGenStr = _currentGenController.text.trim().isNotEmpty
-        ? _currentGenController.text.trim()
-        : _savedCurrentGen;
-    final String activeRedStr = _reductionPctController.text.trim().isNotEmpty
-        ? _reductionPctController.text.trim()
-        : _savedReductionPct;
-
-    final double currentGenKw = double.tryParse(activeGenStr) ?? 0.0;
-    final double reductionPct = double.tryParse(activeRedStr) ?? 0.0;
-    final double reducedAmountKw = currentGenKw * (reductionPct / 100.0);
-    final double targetGenKw =
-        (currentGenKw - reducedAmountKw).clamp(0.0, double.infinity);
-
     return Scaffold(
       appBar: AppBar(
         backgroundColor: const Color(0xFF0F172A),
@@ -2984,15 +2951,11 @@ class _TurbineCalculatorScreenState extends State<TurbineCalculatorScreen> {
             onPressed: () async {
               _waterLevelController.clear();
               _outflowController.clear();
-              _currentGenController.clear();
-              _reductionPctController.clear();
               setState(() {
                 _savedWaterLevel = '89.25';
                 _savedOutflow = '29.0';
-                _savedCurrentGen = '2300';
-                _savedReductionPct = '25';
                 _runningUnits = 2;
-                _useInterpolated = false;
+                _useInterpolated = true;
               });
               await _saveCalcInputs();
             },
@@ -3211,9 +3174,9 @@ class _TurbineCalculatorScreenState extends State<TurbineCalculatorScreen> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text(
-                          'OUTPUT POWER (PER TURBINE)',
-                          style: TextStyle(
+                        Text(
+                          'TOTAL OUTPUT POWER ($_runningUnits TURBINE${_runningUnits > 1 ? 'S' : ''})',
+                          style: const TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.bold,
                             letterSpacing: 1.0,
@@ -3244,9 +3207,9 @@ class _TurbineCalculatorScreenState extends State<TurbineCalculatorScreen> {
                       textBaseline: TextBaseline.alphabetic,
                       children: [
                         Text(
-                          powerPerTurbineKw.toStringAsFixed(2),
+                          totalPlantPowerKw!.toStringAsFixed(2),
                           style: const TextStyle(
-                            fontSize: 34,
+                            fontSize: 36,
                             fontWeight: FontWeight.bold,
                             color: Colors.white,
                           ),
@@ -3262,37 +3225,39 @@ class _TurbineCalculatorScreenState extends State<TurbineCalculatorScreen> {
                         ),
                         const Spacer(),
                         Text(
-                          '${(powerPerTurbineKw / 1000.0).toStringAsFixed(3)} MW',
+                          '${(totalPlantPowerKw / 1000.0).toStringAsFixed(3)} MW',
                           style: const TextStyle(
-                            fontSize: 17,
+                            fontSize: 18,
                             fontWeight: FontWeight.w600,
                             color: Color(0xFFA7F3D0),
                           ),
                         ),
                       ],
                     ),
-                    const Divider(color: Color(0xFF047857), height: 22),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          'TOTAL PLANT ($_runningUnits UNIT${_runningUnits > 1 ? 'S' : ''}):',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.bold,
-                            color: Color(0xFFA7F3D0),
+                    if (_runningUnits > 1) ...[
+                      const Divider(color: Color(0xFF047857), height: 22),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text(
+                            'PER TURBINE (1 UNIT):',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                              color: Color(0xFFA7F3D0),
+                            ),
                           ),
-                        ),
-                        Text(
-                          '${totalPlantPowerKw!.toStringAsFixed(2)} kW (${(totalPlantPowerKw / 1000.0).toStringAsFixed(3)} MW)',
-                          style: const TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.white,
+                          Text(
+                            '${powerPerTurbineKw.toStringAsFixed(2)} kW (${(powerPerTurbineKw / 1000.0).toStringAsFixed(3)} MW)',
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.bold,
+                              color: Colors.white,
+                            ),
                           ),
-                        ),
-                      ],
-                    ),
+                        ],
+                      ),
+                    ],
                     const SizedBox(height: 12),
                     SizedBox(
                       width: double.infinity,
@@ -3396,210 +3361,6 @@ class _TurbineCalculatorScreenState extends State<TurbineCalculatorScreen> {
                 ),
               ),
             ],
-            const SizedBox(height: 14),
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: const Color(0xFF1E293B),
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: const Color(0xFFF59E0B), width: 1.2),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Text(
-                        'CEB POWER REDUCTION (%)',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.bold,
-                          letterSpacing: 1.1,
-                          color: Color(0xFFF59E0B),
-                        ),
-                      ),
-                      if (totalPlantPowerKw != null)
-                        InkWell(
-                          onTap: () {
-                            _currentGenController.text =
-                                totalPlantPowerKw!.toStringAsFixed(0);
-                          },
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 8, vertical: 4),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF0F172A),
-                              borderRadius: BorderRadius.circular(8),
-                              border:
-                                  Border.all(color: const Color(0xFF38BDF8)),
-                            ),
-                            child: const Text(
-                              'Use Plant Power',
-                              style: TextStyle(
-                                fontSize: 11,
-                                color: Color(0xFF38BDF8),
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-                  Row(
-                    children: [
-                      Expanded(
-                        flex: 3,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              'Generating Power (kW)',
-                              style: TextStyle(
-                                  fontSize: 12, color: Color(0xFFCBD5E1)),
-                            ),
-                            const SizedBox(height: 6),
-                            TextField(
-                              controller: _currentGenController,
-                              keyboardType:
-                                  const TextInputType.numberWithOptions(
-                                      decimal: true),
-                              style: const TextStyle(
-                                fontSize: 18,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.white,
-                              ),
-                              decoration: InputDecoration(
-                                hintText: _savedCurrentGen,
-                                hintStyle: const TextStyle(
-                                  fontSize: 18,
-                                  fontWeight: FontWeight.w600,
-                                  color: Color(0xFF64748B),
-                                ),
-                                suffixText: 'kW',
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        flex: 2,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              'Reduce (%)',
-                              style: TextStyle(
-                                  fontSize: 12, color: Color(0xFFCBD5E1)),
-                            ),
-                            const SizedBox(height: 6),
-                            TextField(
-                              controller: _reductionPctController,
-                              keyboardType:
-                                  const TextInputType.numberWithOptions(
-                                      decimal: true),
-                              style: const TextStyle(
-                                fontSize: 18,
-                                fontWeight: FontWeight.bold,
-                                color: Color(0xFFF59E0B),
-                              ),
-                              decoration: InputDecoration(
-                                hintText: _savedReductionPct,
-                                hintStyle: const TextStyle(
-                                  fontSize: 18,
-                                  fontWeight: FontWeight.w600,
-                                  color: Color(0xFF64748B),
-                                ),
-                                suffixText: '%',
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.symmetric(
-                        vertical: 16, horizontal: 14),
-                    decoration: BoxDecoration(
-                      gradient: const LinearGradient(
-                        colors: [Color(0xFF78350F), Color(0xFF0F172A)],
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                      ),
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(
-                        color: const Color(0xFFF59E0B),
-                        width: 1.5,
-                      ),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      children: [
-                        Text(
-                          'REDUCTION AMOUNT (${reductionPct.toStringAsFixed(0)}% TO REDUCE)',
-                          style: const TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.bold,
-                            letterSpacing: 1.0,
-                            color: Color(0xFFFBBF24),
-                          ),
-                          textAlign: TextAlign.center,
-                        ),
-                        const SizedBox(height: 6),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          crossAxisAlignment: CrossAxisAlignment.baseline,
-                          textBaseline: TextBaseline.alphabetic,
-                          children: [
-                            Text(
-                              reducedAmountKw.toStringAsFixed(1),
-                              style: const TextStyle(
-                                fontSize: 42,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.white,
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            const Text(
-                              'kW',
-                              style: TextStyle(
-                                fontSize: 20,
-                                fontWeight: FontWeight.bold,
-                                color: Color(0xFFF59E0B),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          '${(reducedAmountKw / 1000.0).toStringAsFixed(3)} MW',
-                          style: const TextStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w600,
-                            color: Color(0xFFFDE68A),
-                          ),
-                        ),
-                        const Divider(color: Color(0xFF92400E), height: 20),
-                        Text(
-                          'Remaining Target Power: ${targetGenKw.toStringAsFixed(1)} kW (${(targetGenKw / 1000.0).toStringAsFixed(3)} MW)',
-                          style: const TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            color: Color(0xFF6EE7B7),
-                          ),
-                          textAlign: TextAlign.center,
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
             const SizedBox(height: 24),
           ],
         ),
@@ -5621,7 +5382,7 @@ class _WindowsDesktopDashboardState extends State<WindowsDesktopDashboard> {
                       ClipRRect(
                         borderRadius: BorderRadius.circular(14),
                         child: Image.asset(
-                          '1795510508002.jpg',
+                          'ep_sluice_logo.jpg',
                           width: 64,
                           height: 64,
                           fit: BoxFit.cover,
